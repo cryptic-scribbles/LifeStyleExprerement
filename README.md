@@ -30,6 +30,24 @@ npm run build
 
 Deploy the generated `dist/` folder to any static HTTPS host (for example, Vercel, Netlify, or Cloudflare Pages). Configure the same Supabase environment variables in the host's project settings. HTTPS is required for installation and service-worker support. The web app manifest and service worker make the app installable and cache its app shell for offline use.
 
+## Self-host on Ubuntu with Docker
+
+The included [deploy-ubuntu.sh](./deploy-ubuntu.sh) installs Docker Engine when needed, builds the static app, and serves it behind Caddy with automatic HTTPS:
+
+1. Point a domain's DNS A/AAAA record at your Ubuntu server. Allow inbound TCP ports 80 and 443 in the hosting-provider firewall. The script opens those ports in UFW if it is active.
+2. Clone this repository onto the server (for a private repository, configure an SSH deploy key or other GitHub access first), then run the script from the clone:
+
+   ```sh
+   sudo apt-get update && sudo apt-get install -y git
+   git clone git@github.com:cryptic-scribbles/LifeStyleExprerement.git
+   cd LifeStyleExprerement
+   sudo bash deploy-ubuntu.sh tracker.example.com
+   ```
+
+3. Enter your Supabase project URL and publishable/anon key when prompted. Use a Supabase instance reachable over HTTPS—hosted Supabase or a separately self-hosted Supabase deployment. Run the SQL migration, then add `https://tracker.example.com` to that project's Auth Site URL and Redirect URLs.
+
+The script deploys the **website**, not the Supabase database. Without Supabase, each device stores data only in its own browser and there is no cross-device sync. In this Vite app, `VITE_` values are compiled into the public frontend; only use the Supabase publishable/anon key, never a service-role key. Re-run the script to rebuild and restart after pulling app updates.
+
 ## Data backup
 
 Use **Settings → Export backup** to download a full JSON archive or a daily-record CSV. Importing JSON merges records instead of removing existing entries. Keep a backup in addition to hosted sync.
