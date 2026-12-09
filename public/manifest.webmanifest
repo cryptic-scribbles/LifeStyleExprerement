@@ -1,0 +1,18 @@
+{
+  "name": "100 Day Year Tracker",
+  "short_name": "100 Day Year",
+  "description": "A gentle, year-long home for your 100-day challenges.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#14231C",
+  "theme_color": "#14231C",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
