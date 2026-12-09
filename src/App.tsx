@@ -10,25 +10,25 @@ import {
   CheckCircle2,
   ChevronDown,
   CircleHelp,
-  Cloud,
-  CloudOff,
   Compass,
   Download,
   Feather,
   Flame,
   Heart,
+  HardDrive,
   Home,
-  LogOut,
   Moon,
   Plus,
+  Server,
   Settings,
   Sparkles,
   Sprout,
   Sun,
   Upload,
+  WifiOff,
   X,
 } from 'lucide-react'
-import { cloud, fetchCloudData, saveCloudData, subscribeCloudData } from './cloud'
+import { loadServerData, saveServerData } from './sync'
 import {
   addDays,
   createInitialData,
@@ -61,8 +61,6 @@ import type {
 } from './types'
 
 type Screen = 'Today' | 'Calendar' | 'Quarter' | 'Check-in' | 'FAFO' | 'Record' | 'Settings' | 'Flex'
-type AuthUser = { id: string; email?: string }
-
 const today = () => isoDate(new Date())
 const makeId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
 const screenIcons = {
@@ -240,17 +238,9 @@ function App() {
   const [calendarMonth, setCalendarMonth] = useState(() => new Date().getMonth())
   const [calendarYear, setCalendarYear] = useState(() => new Date().getFullYear())
   const [notice, setNotice] = useState('')
-  const [syncStatus, setSyncStatus] = useState<'local' | 'synced' | 'syncing' | 'offline' | 'error'>(
-    cloud ? 'offline' : 'local',
-  )
-  const [authUser, setAuthUser] = useState<AuthUser | null>(null)
-  const [authLoading, setAuthLoading] = useState(Boolean(cloud))
-  const [cloudReady, setCloudReady] = useState(!cloud)
-  const [authMessage, setAuthMessage] = useState('')
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin')
-  const [authEmail, setAuthEmail] = useState('')
-  const [authPassword, setAuthPassword] = useState('')
-  const [showAuth, setShowAuth] = useState(false)
+  const [syncStatus, setSyncStatus] = useState<'local' | 'synced' | 'syncing' | 'offline' | 'error'>('syncing')
+  const [serverAvailable, setServerAvailable] = useState(false)
+  const [serverReady, setServerReady] = useState(false)
   const [calendarSelected, setCalendarSelected] = useState('')
   const [closeQuarterOpen, setCloseQuarterOpen] = useState(false)
   const [closeYearOpen, setCloseYearOpen] = useState(false)
@@ -280,120 +270,130 @@ function App() {
   }, [data])
 
   useEffect(() => {
-    if (!cloud) return
     let active = true
-    cloud.auth.getSession().then(({ data: sessionData, error }) => {
-      if (!active) return
-      if (error) setAuthMessage(error.message)
-      setAuthUser(sessionData.session?.user ?? null)
-      setAuthLoading(false)
-      setCloudReady(!sessionData.session)
-    })
-    const { data: subscription } = cloud.auth.onAuthStateChange((_event, session) => {
-      if (!active) return
-      const user = session?.user ?? null
-      setAuthUser(user)
-      if (!user) {
-        setCloudReady(true)
-        setSyncStatus('offline')
-      } else {
-        setCloudReady(false)
-      }
-    })
+    loadServerData()
+      .then((remote) => {
+        if (!active) return
+        if (remote) {
+          setDataState((local) => {
+            const merged = mergeData(local, remote)
+            return JSON.stringify(merged) === JSON.stringify(local) ? local : merged
+          })
+        }
+        setServerAvailable(true)
+        setServerReady(true)
+        setSyncStatus(navigator.onLine ? 'syncing' : 'offline')
+      })
+      .catch(() => {
+        if (!active) return
+        setServerAvailable(false)
+        setServerReady(true)
+        setSyncStatus('local')
+      })
+
     return () => {
       active = false
-      subscription.subscription.unsubscribe()
     }
   }, [])
 
   useEffect(() => {
-    const client = cloud
-    if (!client || !authUser) return
-    let active = true
-    const channel = subscribeCloudData(
-      authUser.id,
-      (remote) => {
-        if (!active) return
-        setDataState((current) => {
-          const merged = mergeData(current, remote)
-          return JSON.stringify(merged) === JSON.stringify(current) ? current : merged
-        })
-        setCloudReady(true)
-        setSyncStatus('synced')
-      },
-      (status) => {
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          setSyncStatus('error')
-          setNotice('Live sync could not connect. Your changes are still saved on this device.')
-        } else if (status === 'SUBSCRIBED') {
-          setSyncStatus(navigator.onLine ? 'synced' : 'offline')
-        }
-      },
-    )
-    setSyncStatus(navigator.onLine ? 'syncing' : 'offline')
-    fetchCloudData(authUser.id)
-      .then(async (remote) => {
-        if (!active) return
-        const merged = remote ? mergeData(dataRef.current, remote) : dataRef.current
-        setData(merged)
-        if (!remote && navigator.onLine) await saveCloudData(authUser.id, merged)
-        if (active) {
-          setCloudReady(true)
-          setSyncStatus(navigator.onLine ? 'synced' : 'offline')
-        }
-      })
-      .catch((error: unknown) => {
-        if (!active) return
-        setCloudReady(true)
-        setSyncStatus('error')
-        setNotice(`Cloud sync could not load your data: ${String(error)}`)
-      })
-    return () => {
-      active = false
-      if (channel) void client.removeChannel(channel)
-    }
-  }, [authUser])
-
-  useEffect(() => {
-    if (!cloud || !authUser || !cloudReady) return
-    setSyncStatus(navigator.onLine ? 'syncing' : 'offline')
+    if (!serverReady || !serverAvailable) return
     const timer = window.setTimeout(() => {
       if (!navigator.onLine) {
         setSyncStatus('offline')
         return
       }
-      saveCloudData(authUser.id, data)
-        .then(() => setSyncStatus('synced'))
-        .catch((error: unknown) => {
-          setSyncStatus('error')
-          setNotice(`Cloud sync failed. Your changes are still saved on this device: ${String(error)}`)
+      setSyncStatus('syncing')
+      saveServerData(data)
+        .then((remote) => {
+          setServerAvailable(true)
+          setSyncStatus('synced')
+          setDataState((current) => {
+            const merged = mergeData(current, remote)
+            return JSON.stringify(merged) === JSON.stringify(current) ? current : merged
+          })
         })
-    }, 750)
+        .catch((error: unknown) => {
+          setSyncStatus(navigator.onLine ? 'error' : 'offline')
+          setNotice(`Private server sync failed. Your data remains saved on this device: ${String(error)}`)
+        })
+    }, 500)
     return () => window.clearTimeout(timer)
-  }, [data, authUser, cloudReady])
+  }, [data, serverReady, serverAvailable])
+
+  useEffect(() => {
+    if (!serverAvailable) return
+    const events = new EventSource('/api/events')
+    events.onmessage = async () => {
+      try {
+        const remote = await loadServerData()
+        if (!remote) return
+        setDataState((current) => {
+          const merged = mergeData(current, remote)
+          return JSON.stringify(merged) === JSON.stringify(current) ? current : merged
+        })
+        setSyncStatus('synced')
+      } catch {
+        setSyncStatus('offline')
+      }
+    }
+    events.onerror = () => {
+      setSyncStatus('offline')
+    }
+    return () => events.close()
+  }, [serverAvailable])
+
+  useEffect(() => {
+    const timer = window.setInterval(async () => {
+      if (!navigator.onLine) return
+      try {
+        const remote = await loadServerData()
+        const merged = remote ? mergeData(dataRef.current, remote) : dataRef.current
+        const saved = await saveServerData(merged)
+        setDataState((current) => {
+          const next = mergeData(current, saved)
+          return JSON.stringify(next) === JSON.stringify(current) ? current : next
+        })
+        setServerAvailable(true)
+        setServerReady(true)
+        setSyncStatus('synced')
+      } catch {
+        setServerAvailable(false)
+        setSyncStatus('offline')
+      }
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   useEffect(() => {
     const online = () => {
-      if (!authUser) {
-        setSyncStatus(cloud ? 'offline' : 'local')
-        return
-      }
       setSyncStatus('syncing')
-      saveCloudData(authUser.id, dataRef.current)
-        .then(() => setSyncStatus('synced'))
+      loadServerData()
+        .then(async (remote) => {
+          const merged = remote ? mergeData(dataRef.current, remote) : dataRef.current
+          setServerAvailable(true)
+          setServerReady(true)
+          const saved = await saveServerData(merged)
+          setDataState((current) => {
+            const latest = mergeData(current, saved)
+            return JSON.stringify(latest) === JSON.stringify(current) ? current : latest
+          })
+          setSyncStatus('synced')
+        })
         .catch((error: unknown) => {
+          setServerAvailable(false)
           setSyncStatus('error')
-          setNotice(`Cloud sync failed. Your changes are still saved on this device: ${String(error)}`)
+          setNotice(`Could not reconnect to your private server: ${String(error)}`)
         })
     }
-    const offline = () => setSyncStatus(authUser ? 'offline' : cloud ? 'offline' : 'local')
+    const offline = () => setSyncStatus(serverAvailable ? 'offline' : 'local')
     window.addEventListener('online', online)
     window.addEventListener('offline', offline)
     return () => {
       window.removeEventListener('online', online)
       window.removeEventListener('offline', offline)
     }
-  }, [authUser])
+  }, [serverAvailable])
 
   useEffect(() => {
     const handleAction = (event: Event) => {
@@ -525,7 +525,11 @@ function App() {
   const updateYear = (yearId: string, update: (year: ScheduleYear) => ScheduleYear) => {
     setData((current) => ({
       ...current,
-      years: current.years.map((year) => year.id === yearId ? update(year) : year),
+      years: current.years.map((year) =>
+        year.id === yearId
+          ? { ...update(year), updatedAt: new Date().toISOString() }
+          : year,
+      ),
     }))
   }
 
@@ -534,7 +538,7 @@ function App() {
       ...year,
       blocks: year.blocks.map((block) => {
         if (block.id !== blockId) return block
-        const next = { ...block, ...patch }
+        const next = { ...block, ...patch, updatedAt: new Date().toISOString() }
         if (patch.startDate !== undefined && block.type === 'flex') {
           const nextYearStart = addDays(`${Number(year.startDate.slice(0, 4)) + 1}-12-20`, -1)
           next.length = Math.max(1, inclusiveLength(next.startDate, nextYearStart))
@@ -542,27 +546,6 @@ function App() {
         return next
       }),
     }))
-  }
-
-  const submitAuth = async (event: FormEvent) => {
-    event.preventDefault()
-    if (!cloud) return
-    setAuthMessage('')
-    setAuthLoading(true)
-    const result = authMode === 'signup'
-      ? await cloud.auth.signUp({ email: authEmail, password: authPassword })
-      : await cloud.auth.signInWithPassword({ email: authEmail, password: authPassword })
-    setAuthLoading(false)
-    if (result.error) {
-      setAuthMessage(result.error.message)
-      return
-    }
-    if (authMode === 'signup' && !result.data.session) {
-      setAuthMessage('Check your email to confirm your account, then sign in.')
-    } else {
-      setShowAuth(false)
-      setAuthPassword('')
-    }
   }
 
   const saveCheckIn = (event: FormEvent) => {
@@ -658,9 +641,10 @@ function App() {
 
   const addHabit = () => {
     const id = `custom-${makeId()}`
+    const updatedAt = new Date().toISOString()
     setData((current) => ({
       ...current,
-      habits: [...current.habits, { id, emoji: '🌿', name: 'New habit', enabled: true, counted: true }],
+      habits: [...current.habits, { id, emoji: '🌿', name: 'New habit', enabled: true, counted: true, updatedAt }],
     }))
     setEditingHabitId(id)
   }
@@ -722,20 +706,20 @@ function App() {
     setReminderMessage('Weekly check-in reminders are on.')
   }
 
-  const authLabel = authUser?.email ?? (cloud ? 'Sign in to sync' : 'Saved on this device')
-  const syncLabel = !authUser && cloud
-    ? 'Sign in'
-    : syncStatus === 'synced'
+  const syncLabel = syncStatus === 'synced'
       ? 'Synced'
       : syncStatus === 'syncing'
         ? 'Syncing'
         : syncStatus === 'error'
           ? 'Sync issue'
-          : cloud
+          : syncStatus === 'offline'
             ? 'Offline'
-            : 'On this device'
-  const syncIcon = syncStatus === 'synced' ? <Cloud size={15} /> :
-    syncStatus === 'syncing' ? <Cloud size={15} className="spin" /> : <CloudOff size={15} />
+            : serverAvailable
+              ? 'Private server'
+              : 'This device only'
+  const syncIcon = syncStatus === 'synced' || syncStatus === 'syncing'
+    ? <Server size={15} className={syncStatus === 'syncing' ? 'spin' : ''} />
+    : <WifiOff size={15} />
 
   return (
     <div className="app-shell">
@@ -746,7 +730,7 @@ function App() {
         </button>
         <div className="topbar-actions">
           <button className="checkin-shortcut" onClick={() => setScreen('Check-in')}><Heart size={15} /> Weekly pause</button>
-          <button className={`sync-pill sync-${syncStatus}`} onClick={() => setScreen('Settings')} title={authLabel}>
+          <button className={`sync-pill sync-${syncStatus}`} onClick={() => setScreen('Settings')} title="Private server sync status">
             {syncIcon}<span>{syncLabel}</span>
           </button>
           <button className="icon-button settings-shortcut" onClick={() => setScreen('Settings')} aria-label="Settings"><Settings size={19} /></button>
@@ -804,6 +788,10 @@ function App() {
             onPrediction={(prediction) => updateYear(activeYear.id, (year) => ({
               ...year,
               prediction: { ...year.prediction, [selectedQuarter.id]: Math.max(0, Math.min(100, prediction)) },
+              predictionUpdatedAt: {
+                ...year.predictionUpdatedAt,
+                [selectedQuarter.id]: new Date().toISOString(),
+              },
             }))}
             onQuarter={(id) => setSelectedQuarterId(id)}
             onClose={() => {
@@ -860,21 +848,9 @@ function App() {
         {screen === 'Settings' && (
           <SettingsScreen
             data={data}
-            cloudEnabled={Boolean(cloud)}
-            authUser={authUser}
-            authLoading={authLoading}
-            authMessage={authMessage}
-            authEmail={authEmail}
-            authPassword={authPassword}
-            authMode={authMode}
-            showAuth={showAuth}
+            serverAvailable={serverAvailable}
+            syncStatus={syncStatus}
             reminderMessage={reminderMessage}
-            onAuthEmail={setAuthEmail}
-            onAuthPassword={setAuthPassword}
-            onAuthMode={setAuthMode}
-            onAuthSubmit={submitAuth}
-            onAuthOpen={() => { setShowAuth(!showAuth); setAuthMessage('') }}
-            onSignOut={async () => { await cloud?.auth.signOut(); setAuthUser(null); setAuthMessage('Signed out.') }}
             onHabit={updateHabit}
             onAddHabit={addHabit}
             editingHabitId={editingHabitId}
@@ -928,9 +904,12 @@ function App() {
   )
 
   function updateHabit(id: string, patch: Partial<Habit>) {
+    const updatedAt = new Date().toISOString()
     setData((current) => ({
       ...current,
-      habits: current.habits.map((habit) => habit.id === id ? { ...habit, ...patch } : habit),
+      habits: current.habits.map((habit) =>
+        habit.id === id ? { ...habit, ...patch, updatedAt } : habit,
+      ),
     }))
   }
 }
@@ -1402,21 +1381,9 @@ function RecordScreen(props: {
 
 function SettingsScreen(props: {
   data: TrackerData
-  cloudEnabled: boolean
-  authUser: AuthUser | null
-  authLoading: boolean
-  authMessage: string
-  authEmail: string
-  authPassword: string
-  authMode: 'signin' | 'signup'
-  showAuth: boolean
+  serverAvailable: boolean
+  syncStatus: 'local' | 'synced' | 'syncing' | 'offline' | 'error'
   reminderMessage: string
-  onAuthEmail: (value: string) => void
-  onAuthPassword: (value: string) => void
-  onAuthMode: (value: 'signin' | 'signup') => void
-  onAuthSubmit: (event: FormEvent) => void
-  onAuthOpen: () => void
-  onSignOut: () => void
   onHabit: (id: string, patch: Partial<Habit>) => void
   onAddHabit: () => void
   editingHabitId: string
@@ -1436,16 +1403,11 @@ function SettingsScreen(props: {
     <>
       <SectionTitle eyebrow="MAKE THIS YEAR YOURS" title="Settings" />
       <div className="settings-stack">
-        <section className="card settings-section"><div className="card-heading"><div><span className="eyebrow">YOUR ACCOUNT & SYNC</span><h2>Keep your story safe</h2></div>{props.cloudEnabled ? <Cloud size={20} /> : <CloudOff size={20} />}</div>
-          {!props.cloudEnabled ? <div className="setup-callout"><span>🪴</span><p>This app is saving to this device right now. To sync across devices, add your Supabase project keys and run the provided database migration.</p></div> :
-            <div className="account-row"><span className="account-avatar">{props.authUser ? props.authUser.email?.[0]?.toUpperCase() ?? 'Y' : '☁️'}</span><div><strong>{props.authUser?.email ?? 'Not signed in'}</strong><small>{props.authUser ? 'Your tracker is linked to your private account.' : 'Sign in or create an account to sync across devices.'}</small></div>{props.authUser ? <button className="secondary-button" onClick={props.onSignOut}><LogOut size={15} /> Sign out</button> : <button className="primary-button" onClick={props.onAuthOpen}>{props.showAuth ? 'Close' : 'Sign in'}</button>}</div>}
-          {props.cloudEnabled && props.showAuth && !props.authUser && <form className="auth-form" onSubmit={props.onAuthSubmit}>
-            <div className="auth-mode"><button type="button" className={props.authMode === 'signin' ? 'active' : ''} onClick={() => props.onAuthMode('signin')}>Sign in</button><button type="button" className={props.authMode === 'signup' ? 'active' : ''} onClick={() => props.onAuthMode('signup')}>Create account</button></div>
-            <label>Email<input type="email" required autoComplete="email" value={props.authEmail} onChange={(event) => props.onAuthEmail(event.target.value)} placeholder="you@example.com" /></label>
-            <label>Password<input type="password" minLength={8} required autoComplete={props.authMode === 'signup' ? 'new-password' : 'current-password'} value={props.authPassword} onChange={(event) => props.onAuthPassword(event.target.value)} placeholder="At least 8 characters" /></label>
-            {props.authMessage && <p className="form-message">{props.authMessage}</p>}
-            <button className="primary-button" type="submit" disabled={props.authLoading}>{props.authLoading ? 'One moment…' : props.authMode === 'signup' ? 'Create account' : 'Sign in securely'}</button>
-          </form>}
+        <section className="card settings-section"><div className="card-heading"><div><span className="eyebrow">YOUR PRIVATE HOME SERVER</span><h2>Data stays on your machine</h2></div>{props.serverAvailable ? <Server size={20} /> : <HardDrive size={20} />}</div>
+          <div className="setup-callout"><span>{props.serverAvailable ? '🔒' : '🪴'}</span><p>{props.serverAvailable
+            ? 'Connected to your server. The central tracker database is a SQLite file on that machine.'
+            : 'The server is not reachable right now. Your changes are saved in this browser and will sync when the server is available again.'}</p></div>
+          <p className="quiet-note">This device keeps a local offline copy. Anyone who can reach the server can access its tracker data, so restrict network access to trusted devices.</p>
         </section>
 
         <section className="card settings-section"><div className="card-heading"><div><span className="eyebrow">YOUR DAILY PRACTICE</span><h2>Habits</h2></div><button className="text-button" onClick={props.onAddHabit}><Plus size={15} /> Add a habit</button></div>
@@ -1477,7 +1439,7 @@ function SettingsScreen(props: {
         <section className="card settings-section"><div className="card-heading"><div><span className="eyebrow">YOUR DATA BELONGS TO YOU</span><h2>Backup & restore</h2></div><Archive size={20} /></div>
           <p className="settings-copy">Export a complete JSON backup or a spreadsheet-friendly CSV of daily records. Importing JSON keeps your existing entries and adds the backup records.</p>
           <div className="backup-actions"><button className="primary-button" onClick={props.onExportJson}><Download size={16} /> Export JSON</button><button className="secondary-button" onClick={props.onExportCsv}><ArrowDownToLine size={16} /> Export CSV</button><button className="secondary-button" onClick={() => importRef.current?.click()}><Upload size={16} /> Import backup</button><input ref={importRef} className="sr-only" type="file" accept=".json,application/json" onChange={props.onImport} /></div>
-          <div className="privacy-note"><CheckCircle2 size={16} /> Daily records are never deleted by the app. {props.cloudEnabled ? 'With Supabase, your synced archive is private to your account.' : 'Set up Supabase to keep a synced copy in the cloud.'}</div>
+          <div className="privacy-note"><CheckCircle2 size={16} /> Daily records are never deleted by the app. {props.serverAvailable ? `Central copy is on your Ubuntu server (${props.syncStatus === 'synced' ? 'synced' : props.syncStatus}).` : 'The local browser copy is safe until the private server is reachable.'}</div>
         </section>
       </div>
     </>

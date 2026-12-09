@@ -1,37 +1,17 @@
+name: 100-day-year-tracker
+
 services:
   app:
     build:
       context: .
-      args:
-        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
-        VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY:-}
     restart: unless-stopped
-    expose:
-      - "80"
-    networks:
-      - web
-
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    depends_on:
-      - app
     environment:
-      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+      DB_PATH: /data/tracker.sqlite
+      PORT: "8080"
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      - "8080:8080"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    networks:
-      - web
-
-networks:
-  web:
+      - tracker_data:/data
 
 volumes:
-  caddy_data:
-  caddy_config:
+  tracker_data:

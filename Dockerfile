@@ -2,19 +2,31 @@ FROM node:22-alpine AS build
 
 WORKDIR /app
 
+RUN apk add --no-cache python3 make g++
+
 COPY package.json package-lock.json ./
 RUN npm ci
 
-ARG VITE_SUPABASE_URL=""
-ARG VITE_SUPABASE_ANON_KEY=""
-ENV VITE_SUPABASE_URL=${VITE_SUPABASE_URL}
-ENV VITE_SUPABASE_ANON_KEY=${VITE_SUPABASE_ANON_KEY}
-
 COPY . .
 RUN npm run build
+RUN npm prune --omit=dev
 
-FROM nginx:alpine
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=build /app/dist /usr/share/nginx/html
+FROM node:22-alpine
 
-EXPOSE 80
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=8080
+ENV DB_PATH=/data/tracker.sqlite
+
+RUN apk add --no-cache libstdc++
+
+COPY --from=build --chown=node:node /app/package.json /app/package-lock.json ./
+COPY --from=build --chown=node:node /app/node_modules ./node_modules
+COPY --from=build --chown=node:node /app/server ./server
+COPY --from=build --chown=node:node /app/dist ./dist
+RUN mkdir -p /data && chown node:node /data
+
+USER node
+EXPOSE 8080
+
+CMD ["node", "server/index.js"]

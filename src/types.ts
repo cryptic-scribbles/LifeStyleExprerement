@@ -7,6 +7,7 @@ export interface Habit {
   name: string
   enabled: boolean
   counted: boolean
+  updatedAt?: string
 }
 
 export interface DayRecord {
@@ -28,6 +29,7 @@ export interface ScheduleBlock {
   startDate: string
   length: number
   plans?: string
+  updatedAt?: string
 }
 
 export interface QuarterClosure {
@@ -68,6 +70,8 @@ export interface ScheduleYear {
   prediction: Record<string, number>
   quarterClosures: Record<string, QuarterClosure>
   yearClosure?: YearClosure
+  updatedAt?: string
+  predictionUpdatedAt?: Record<string, string>
 }
 
 export interface WeeklyCheckIn {

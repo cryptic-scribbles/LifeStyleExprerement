@@ -7,7 +7,7 @@ fail() {
 }
 
 if [[ ${EUID} -ne 0 ]]; then
-  fail "Run with sudo, for example: sudo bash deploy-ubuntu.sh tracker.example.com"
+  fail "Run with sudo from the repository directory: sudo bash deploy-ubuntu.sh"
 fi
 
 if [[ ! -r /etc/os-release ]]; then
@@ -19,29 +19,6 @@ fi
 
 REPO_DIR="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null)" ||
   fail "Run this script from inside a clone of the tracker repository."
-
-DOMAIN="${1:-}"
-if [[ -z "$DOMAIN" ]]; then
-  read -r -p "Domain pointing to this server (e.g. tracker.example.com): " DOMAIN
-fi
-[[ "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] ||
-  fail "Enter a valid public domain name (not localhost or an IP address)."
-[[ "$DOMAIN" == *.* ]] || fail "Enter a fully qualified domain name, such as tracker.example.com."
-
-printf '\nSupabase is optional for hosting the site, but required for syncing data between devices.\n'
-printf 'Use your Supabase Project URL and publishable/anon key. Never use a service-role key.\n'
-read -r -p "Supabase Project URL (leave blank for local-only mode): " VITE_SUPABASE_URL
-read -r -p "Supabase publishable/anon key (leave blank for local-only mode): " VITE_SUPABASE_ANON_KEY
-if [[ -n "$VITE_SUPABASE_URL" && -z "$VITE_SUPABASE_ANON_KEY" ]] ||
-   [[ -z "$VITE_SUPABASE_URL" && -n "$VITE_SUPABASE_ANON_KEY" ]]; then
-  fail "Enter both Supabase values, or leave both blank for local-only mode."
-fi
-if [[ -n "$VITE_SUPABASE_URL" && ! "$VITE_SUPABASE_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$ ]]; then
-  fail "The Supabase URL must be an HTTPS origin, such as https://project.supabase.co."
-fi
-if [[ -n "$VITE_SUPABASE_ANON_KEY" && ! "$VITE_SUPABASE_ANON_KEY" =~ ^[A-Za-z0-9._-]+$ ]]; then
-  fail "The Supabase publishable/anon key contains unexpected characters."
-fi
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
@@ -67,40 +44,32 @@ fi
 
 systemctl enable --now docker
 
-if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
-  ufw allow 80/tcp
-  ufw allow 443/tcp
-  ufw allow 443/udp
-fi
-
 cd "$REPO_DIR"
-umask 077
-{
-  printf 'DOMAIN=%s\n' "$DOMAIN"
-  printf 'VITE_SUPABASE_URL=%s\n' "$VITE_SUPABASE_URL"
-  printf 'VITE_SUPABASE_ANON_KEY=%s\n' "$VITE_SUPABASE_ANON_KEY"
-} > .env
-chmod 600 .env
-
 docker compose up -d --build
 
-cat <<EOF
+for attempt in $(seq 1 30); do
+  if curl -fsS http://127.0.0.1:8080/api/health >/dev/null; then
+    break
+  fi
+  if [[ "$attempt" -eq 30 ]]; then
+    docker compose logs --tail=80 app >&2
+    fail "The tracker server did not become healthy."
+  fi
+  sleep 2
+done
+
+cat <<'EOF'
 
 Deployment started.
-  URL: https://${DOMAIN}
-  Project directory: ${REPO_DIR}
+  The app listens on port 8080 on all network interfaces.
+  Open http://<server-address>:8080 from a device that can reach this server.
+  The SQLite database is stored in the Docker volume "100-day-year-tracker_tracker_data".
 
-Before opening the URL:
-  - Point the domain's DNS A/AAAA record at this server.
-  - Allow inbound TCP ports 80 and 443 in the server provider's firewall.
-  - If using Supabase, run supabase/migration.sql and add https://${DOMAIN} to
-    Authentication > URL Configuration > Site URL and Redirect URLs.
+The deployment script does not configure HTTPS, a firewall, or network access controls.
+Restrict port 8080 to trusted devices. HTTPS is required for PWA installation and offline
+service-worker support when accessing the app remotely.
 
-The site gets HTTPS from Caddy once DNS points here and ports 80/443 are reachable.
-The tracker uses the configured Supabase project for cross-device sync; without it,
-data stays in each device's own browser.
-
-Useful commands (run from ${REPO_DIR}):
+Useful commands (run from the repository directory):
   sudo docker compose ps
   sudo docker compose logs -f
   sudo docker compose up -d --build

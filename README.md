@@ -2,6 +2,27 @@
 
 A mobile-first, installable PWA for three 100-day challenges, their breaks, and a permanent year-by-year record.
 
+## Self-host on Ubuntu
+
+The app and its SQLite database run on your Ubuntu machine. Docker publishes the app on port `8080` on all network interfaces. This repository does not configure a domain, HTTPS, firewall, reverse proxy, or network access policy.
+
+1. Push this repository to GitHub. From an SSH session on Ubuntu, clone it (configure a GitHub SSH deploy key first if the repository is private):
+
+   ```sh
+   sudo apt-get update && sudo apt-get install -y git
+   git clone git@github.com:cryptic-scribbles/LifeStyleExprerement.git
+   cd LifeStyleExprerement
+   sudo bash deploy-ubuntu.sh
+   ```
+
+2. Open `http://<server-address>:8080` from a device that can reach the server. Provide HTTPS separately if you want browser installation and service-worker offline support over a remote connection.
+
+The central database lives in the Docker volume `100-day-year-tracker_tracker_data`. Each browser also keeps a local offline copy so it can work without a connection; edits sync to the Ubuntu server when it is reachable. Back up the database volume and use **Settings → Export JSON** for an additional portable backup.
+
+Anyone who can reach port `8080` can read and modify tracker data; the API does not provide app-level login. Restrict access to trusted devices using your network firewall or an HTTPS reverse proxy. The SQLite database is not end-to-end encrypted, and anyone with root access or access to the Docker volume can read it.
+
+After pulling app updates, rerun `sudo bash deploy-ubuntu.sh` from the repository directory to rebuild. Docker Compose keeps the SQLite volume when recreating the app container.
+
 ## Run locally
 
 ```sh
@@ -9,49 +30,8 @@ npm install
 npm run dev
 ```
 
-The app works immediately in local-only mode and stores your data on this device. To enable account sign-in and sync between devices:
+The local Vite development server has no `/api` backend, so it uses browser-local storage only. The self-hosted Docker image runs the API and SQLite database alongside the production frontend.
 
-1. Create a Supabase project and open its SQL Editor.
-2. Run [`supabase/migration.sql`](./supabase/migration.sql). It creates the private per-user data table and enables Realtime updates.
-3. Copy the project's **Project URL** and **publishable/anon key** into `.env.local`:
+## Data and privacy
 
-```sh
-VITE_SUPABASE_URL=https://your-project.supabase.co
-VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
-```
-
-Restart the dev server and create an account in the app. Deploy the site to a public HTTPS address, then sign into that **same account on that same site** from your phone and computer. The responsive site fits both screens; the shared account syncs changes between them in real time. Offline changes are saved locally and uploaded when a connection is available. The table is private to the signed-in user; daily records are never deleted by the app. Never use a Supabase service-role/secret key in the browser app.
-
-## Build and publish
-
-```sh
-npm run build
-```
-
-Deploy the generated `dist/` folder to any static HTTPS host (for example, Vercel, Netlify, or Cloudflare Pages). Configure the same Supabase environment variables in the host's project settings. HTTPS is required for installation and service-worker support. The web app manifest and service worker make the app installable and cache its app shell for offline use.
-
-## Self-host on Ubuntu with Docker
-
-The included [deploy-ubuntu.sh](./deploy-ubuntu.sh) installs Docker Engine when needed, builds the static app, and serves it behind Caddy with automatic HTTPS:
-
-1. Point a domain's DNS A/AAAA record at your Ubuntu server. Allow inbound TCP ports 80 and 443 in the hosting-provider firewall. The script opens those ports in UFW if it is active.
-2. Clone this repository onto the server (for a private repository, configure an SSH deploy key or other GitHub access first), then run the script from the clone:
-
-   ```sh
-   sudo apt-get update && sudo apt-get install -y git
-   git clone git@github.com:cryptic-scribbles/LifeStyleExprerement.git
-   cd LifeStyleExprerement
-   sudo bash deploy-ubuntu.sh tracker.example.com
-   ```
-
-3. Enter your Supabase project URL and publishable/anon key when prompted. Use a Supabase instance reachable over HTTPS—hosted Supabase or a separately self-hosted Supabase deployment. Run the SQL migration, then add `https://tracker.example.com` to that project's Auth Site URL and Redirect URLs.
-
-The script deploys the **website**, not the Supabase database. Without Supabase, each device stores data only in its own browser and there is no cross-device sync. In this Vite app, `VITE_` values are compiled into the public frontend; only use the Supabase publishable/anon key, never a service-role key. Re-run the script to rebuild and restart after pulling app updates.
-
-## Data backup
-
-Use **Settings → Export backup** to download a full JSON archive or a daily-record CSV. Importing JSON merges records instead of removing existing entries. Keep a backup in addition to hosted sync.
-
-## Privacy
-
-The app makes no analytics requests and uses system fonts rather than contacting a third-party font service. Local-only mode keeps tracker records in this browser. Supabase sync currently stores the signed-in user's tracker JSON as readable database content protected by row-level security; for end-to-end privacy, add client-side encryption before enabling sync. Anyone with the encryption recovery key can decrypt the data, so keep that key separate from the server and backups.
+No hosted database, analytics, or external font service is used. Tracker records are stored in SQLite on the Ubuntu machine and cached in each device's browser for offline use. The JSON import/export tools are available under **Settings**. Imports merge records instead of removing existing entries.
