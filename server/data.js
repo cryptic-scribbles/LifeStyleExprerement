@@ -12,18 +12,6 @@ function mergeList(first, second, key) {
   return [...values.values()]
 }
 
-function mergeTimestamps(first = {}, second = {}, firstTimes = {}, secondTimes = {}) {
-  const result = { ...first }
-  const timestamps = { ...firstTimes }
-  for (const [key, value] of Object.entries(second)) {
-    if (!(key in result) || (secondTimes[key] ?? '') >= (firstTimes[key] ?? '')) {
-      result[key] = value
-      timestamps[key] = secondTimes[key] ?? ''
-    }
-  }
-  return { values: result, timestamps }
-}
-
 export function mergeData(current, incoming) {
   if (!current) return incoming
 
@@ -37,18 +25,10 @@ export function mergeData(current, incoming) {
 
     const selected = updatedAt(newYear) >= updatedAt(oldYear) ? newYear : oldYear
     const other = selected === newYear ? oldYear : newYear
-    const predictions = mergeTimestamps(
-      other.prediction,
-      selected.prediction,
-      other.predictionUpdatedAt,
-      selected.predictionUpdatedAt,
-    )
     const closures = { ...other.quarterClosures, ...selected.quarterClosures }
     return {
       ...selected,
       blocks: mergeList(other.blocks, selected.blocks, (block) => block.id),
-      prediction: predictions.values,
-      predictionUpdatedAt: predictions.timestamps,
       quarterClosures: closures,
       yearClosure: selected.yearClosure ?? other.yearClosure,
     }

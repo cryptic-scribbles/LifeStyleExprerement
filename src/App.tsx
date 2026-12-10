@@ -28,7 +28,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react'
-import { loadServerData, saveServerData } from './sync'
+import { getDeviceId, loadServerData, saveServerData } from './sync'
 import {
   addDays,
   createInitialData,
@@ -46,6 +46,7 @@ import {
   mergeData,
   parseDate,
   readStoredData,
+  REST_HABITS,
   STORAGE_KEY,
   visibleHabits,
 } from './data'
@@ -89,6 +90,12 @@ function endOfYear(year: ScheduleYear) {
   return addDays(`${Number(year.startDate.slice(0, 4)) + 1}-12-20`, -1)
 }
 
+function habitsForDate(date: string, years: ScheduleYear[], defaultHabits: Habit[]) {
+  const year = findYear(date, years)
+  const block = year && getBlock(date, year)
+  return block?.type === 'quarter' ? block.habits ?? defaultHabits : defaultHabits
+}
+
 function formatLongDate(value: string) {
   return parseDate(value).toLocaleDateString(undefined, {
     weekday: 'long',
@@ -103,6 +110,11 @@ function getStats(data: TrackerData, year: ScheduleYear, block: ScheduleBlock, n
   const through = now < block.startDate ? addDays(block.startDate, -1) : now > lastDay ? lastDay : now
   const elapsed = Math.max(0, Math.min(block.length, inclusiveLength(block.startDate, through)))
   const records = new Map(data.days.map((day) => [day.date, day]))
+  const blockHabits = block.habits ?? data.habits
+  const habitDefinitions = new Map(
+    [...data.habits, ...blockHabits, ...data.days.flatMap((day) => day.habitDefinitions ?? [])]
+      .map((habit) => [habit.id, habit]),
+  )
   const completedDays: string[] = []
   let restDays = 0
   let travelDays = 0
@@ -113,7 +125,8 @@ function getStats(data: TrackerData, year: ScheduleYear, block: ScheduleBlock, n
   for (let offset = 0; offset < elapsed; offset += 1) {
     const date = addDays(block.startDate, offset)
     const record = records.get(date) ?? emptyDay(date)
-    const progress = dayProgress(record, data.habits)
+    const habits = record.habitDefinitions ?? blockHabits
+    const progress = dayProgress(record, habits)
     totalProgress += progress
     if (progress === 100) completedDays.push(date)
     if (record.status !== 'normal') restDays += 1
@@ -124,7 +137,7 @@ function getStats(data: TrackerData, year: ScheduleYear, block: ScheduleBlock, n
     summary.days += 1
     weeklyTotals.set(week, summary)
 
-    for (const habit of countedHabits(data.habits, record.status)) {
+    for (const habit of countedHabits(habits, record.status)) {
       if (!record.habits[habit.id]) missed.set(habit.id, (missed.get(habit.id) ?? 0) + 1)
     }
   }
@@ -133,7 +146,7 @@ function getStats(data: TrackerData, year: ScheduleYear, block: ScheduleBlock, n
   let runningStreak = 0
   for (let offset = 0; offset < elapsed; offset += 1) {
     const date = addDays(block.startDate, offset)
-    if (dayProgress(records.get(date) ?? emptyDay(date), data.habits) === 100) {
+    if (dayProgress(records.get(date) ?? emptyDay(date), blockHabits) === 100) {
       runningStreak += 1
       longestStreak = Math.max(longestStreak, runningStreak)
     } else {
@@ -144,7 +157,7 @@ function getStats(data: TrackerData, year: ScheduleYear, block: ScheduleBlock, n
   let currentStreak = 0
   for (let offset = elapsed - 1; offset >= 0; offset -= 1) {
     const date = addDays(block.startDate, offset)
-    if (dayProgress(records.get(date) ?? emptyDay(date), data.habits) !== 100) break
+    if (dayProgress(records.get(date) ?? emptyDay(date), blockHabits) !== 100) break
     currentStreak += 1
   }
 
@@ -155,7 +168,7 @@ function getStats(data: TrackerData, year: ScheduleYear, block: ScheduleBlock, n
   const best = [...weeks].sort((a, b) => b.progress - a.progress)[0]
   const worst = [...weeks].sort((a, b) => a.progress - b.progress)[0]
   const missedHabitId = [...missed.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
-  const missedHabit = data.habits.find((habit) => habit.id === missedHabitId)
+  const missedHabit = missedHabitId ? habitDefinitions.get(missedHabitId) : undefined
 
   return {
     elapsed,
@@ -218,6 +231,7 @@ function dateForCalendarCell(year: number, month: number, offset: number) {
 
 function App() {
   const [data, setDataState] = useState<TrackerData>(() => readStoredData())
+  const [deviceId] = useState(getDeviceId)
   const setData = (action: SetStateAction<TrackerData>) => {
     setDataState((current) => {
       const next = typeof action === 'function' ? action(current) : action
@@ -229,7 +243,7 @@ function App() {
     const date = today()
     const saved = readStoredData()
     const number = yearNumberForDate(date)
-    const year = findYear(date, saved.years) ?? (number > 0 ? makeYear(number) : undefined)
+    const year = findYear(date, saved.years) ?? (number > 0 ? makeYear(number, saved.habits) : undefined)
     const block = year && getBlock(date, year)
     return block?.type === 'break' ? 'FAFO' : block?.type === 'flex' ? 'Flex' : 'Today'
   })
@@ -256,7 +270,6 @@ function App() {
   })
   const [fafoDraft, setFafoDraft] = useState({ tried: '', rating: '3', notes: '' })
   const [checkinDraft, setCheckinDraft] = useState({ worked: '', annoying: '', change: '', surprise: '' })
-  const [editingHabitId, setEditingHabitId] = useState('')
   const [reminderMessage, setReminderMessage] = useState('')
   const dataRef = useRef(data)
 
@@ -304,7 +317,7 @@ function App() {
         return
       }
       setSyncStatus('syncing')
-      saveServerData(data)
+      saveServerData(data, deviceId)
         .then((remote) => {
           setServerAvailable(true)
           setSyncStatus('synced')
@@ -319,7 +332,7 @@ function App() {
         })
     }, 500)
     return () => window.clearTimeout(timer)
-  }, [data, serverReady, serverAvailable])
+  }, [data, deviceId, serverReady, serverAvailable])
 
   useEffect(() => {
     if (!serverAvailable) return
@@ -349,7 +362,7 @@ function App() {
       try {
         const remote = await loadServerData()
         const merged = remote ? mergeData(dataRef.current, remote) : dataRef.current
-        const saved = await saveServerData(merged)
+        const saved = await saveServerData(merged, deviceId)
         setDataState((current) => {
           const next = mergeData(current, saved)
           return JSON.stringify(next) === JSON.stringify(current) ? current : next
@@ -363,7 +376,7 @@ function App() {
       }
     }, 30_000)
     return () => window.clearInterval(timer)
-  }, [])
+  }, [deviceId])
 
   useEffect(() => {
     const online = () => {
@@ -373,7 +386,7 @@ function App() {
           const merged = remote ? mergeData(dataRef.current, remote) : dataRef.current
           setServerAvailable(true)
           setServerReady(true)
-          const saved = await saveServerData(merged)
+          const saved = await saveServerData(merged, deviceId)
           setDataState((current) => {
             const latest = mergeData(current, saved)
             return JSON.stringify(latest) === JSON.stringify(current) ? current : latest
@@ -393,7 +406,7 @@ function App() {
       window.removeEventListener('online', online)
       window.removeEventListener('offline', offline)
     }
-  }, [serverAvailable])
+  }, [deviceId, serverAvailable])
 
   useEffect(() => {
     const handleAction = (event: Event) => {
@@ -433,7 +446,7 @@ function App() {
     setData((current) => {
       const years = [...current.years]
       for (let index = 1; index <= number; index += 1) {
-        if (!years.some((year) => year.number === index)) years.push(makeYear(index))
+        if (!years.some((year) => year.number === index)) years.push(makeYear(index, current.habits))
       }
       return years.length === current.years.length ? current : { ...current, years: years.sort((a, b) => a.number - b.number) }
     })
@@ -442,12 +455,13 @@ function App() {
   const yearForView = findYear(viewDate, data.years)
   const activeYear = yearForView ?? data.years.find((year) => year.id === selectedYearId) ?? data.years[0]
   const activeBlock = activeYear ? getBlock(viewDate, activeYear) : undefined
+  const activeHabits = habitsForDate(viewDate, data.years, data.habits)
   const quarterBlocks = activeYear?.blocks.filter((block) => block.type === 'quarter') ?? []
   const selectedQuarter =
     quarterBlocks.find((block) => block.id === selectedQuarterId) ??
     (activeBlock?.type === 'quarter' ? activeBlock : quarterBlocks[0])
   const currentRecord = data.days.find((day) => day.date === viewDate) ?? emptyDay(viewDate)
-  const currentProgress = dayProgress(currentRecord, data.habits)
+  const currentProgress = dayProgress(currentRecord, activeHabits)
   const stats = activeYear && selectedQuarter ? getStats(data, activeYear, selectedQuarter) : null
   const quarterDay = activeBlock?.type === 'quarter' ? getQuarterDay(viewDate, activeBlock) : 0
   const currentWeek = activeBlock?.type === 'quarter' ? Math.ceil(Math.max(1, getQuarterDay(viewDate, activeBlock)) / 7) : 1
@@ -489,7 +503,7 @@ function App() {
         ...patch,
         yearId: yearForView?.id,
         quarterId: activeBlock?.type === 'quarter' ? activeBlock.id : undefined,
-        habitDefinitions: existing.habitDefinitions ?? data.habits,
+        habitDefinitions: existing.habitDefinitions ?? activeHabits,
         habits: patch.habits ? { ...existing.habits, ...patch.habits } : existing.habits,
         updatedAt: new Date().toISOString(),
       }
@@ -502,7 +516,7 @@ function App() {
   const changeDayStatus = (status: DayStatus) => {
     if (status === currentRecord.status) return
     const resetHabits = Object.fromEntries(
-      [...new Set([...data.habits.map((habit) => habit.id), ...Object.keys(currentRecord.habits)])]
+      [...new Set([...activeHabits.map((habit) => habit.id), ...Object.keys(currentRecord.habits)])]
         .map((id) => [id, false]),
     )
     updateDay({ status, habits: resetHabits })
@@ -515,7 +529,7 @@ function App() {
     setCalendarMonth(parsed.getMonth())
     setCalendarYear(parsed.getFullYear())
     const number = yearNumberForDate(date)
-    const year = findYear(date, data.years) ?? (number > 0 ? makeYear(number) : undefined)
+    const year = findYear(date, data.years) ?? (number > 0 ? makeYear(number, data.habits) : undefined)
     const block = year && getBlock(date, year)
     if (block?.type === 'break') setScreen('FAFO')
     else if (block?.type === 'flex') setScreen('Flex')
@@ -590,7 +604,6 @@ function App() {
       id: `${activeYear.id}-${selectedQuarter.id}`,
       completedDays: stats.completedDays,
       completionPercent: stats.completionPercent,
-      prediction: activeYear.prediction[selectedQuarter.id] ?? 80,
       restDays: stats.restDays,
       travelDays: stats.travelDays,
       averageProgress: stats.averageProgress,
@@ -639,16 +652,6 @@ function App() {
     setNotice(`${fullYearLabel(activeYear)} is safely archived.`)
   }
 
-  const addHabit = () => {
-    const id = `custom-${makeId()}`
-    const updatedAt = new Date().toISOString()
-    setData((current) => ({
-      ...current,
-      habits: [...current.habits, { id, emoji: '🌿', name: 'New habit', enabled: true, counted: true, updatedAt }],
-    }))
-    setEditingHabitId(id)
-  }
-
   const exportJson = () => {
     downloadFile(
       `100-day-year-backup-${today()}.json`,
@@ -659,18 +662,46 @@ function App() {
   }
 
   const exportCsv = () => {
+    const habitColumns = new Map<string, { key: string; name: string }>()
+    const addHabitColumns = (prefix: string, habits: Habit[], labelPrefix = '') => {
+      for (const habit of habits) {
+        const key = `${prefix}${habit.id}`
+        habitColumns.set(key, { key, name: labelPrefix ? `${labelPrefix} / ${habit.name}` : habit.name })
+      }
+    }
+    addHabitColumns('default:', data.habits)
+    for (const day of data.days) {
+      const year = data.years.find((item) => item.id === day.yearId) ?? findYear(day.date, data.years)
+      const block = year?.blocks.find((item) => item.id === day.quarterId) ?? (year && getBlock(day.date, year))
+      if (day.habitDefinitions) {
+        const label = year && block?.type === 'quarter' ? `${fullYearLabel(year)} · ${block.name}` : ''
+        addHabitColumns(year && block?.type === 'quarter' ? `${year.id}:${block.id}:` : 'default:', day.habitDefinitions, label)
+      }
+    }
+    for (const year of data.years) {
+      for (const block of year.blocks.filter((item) => item.type === 'quarter')) {
+        addHabitColumns(`${year.id}:${block.id}:`, block.habits ?? data.habits, `${fullYearLabel(year)} · ${block.name}`)
+      }
+    }
     const rows = [
-      ['date', 'status', 'progress_percent', ...data.habits.map((habit) => habit.name), 'note'],
+      ['date', 'status', 'progress_percent', ...[...habitColumns.values()].map((habit) => habit.name), 'note'],
       ...data.days
         .slice()
         .sort((a, b) => a.date.localeCompare(b.date))
-        .map((day) => [
-          day.date,
-          day.status,
-          String(dayProgress(day, data.habits)),
-          ...data.habits.map((habit) => day.habits[habit.id] ? 'true' : 'false'),
-          day.note,
-        ]),
+        .map((day) => {
+          const year = data.years.find((item) => item.id === day.yearId) ?? findYear(day.date, data.years)
+          const block = year?.blocks.find((item) => item.id === day.quarterId) ?? (year && getBlock(day.date, year))
+          const prefix = year && block?.type === 'quarter' ? `${year.id}:${block.id}:` : 'default:'
+          const dayHabits = day.habitDefinitions ?? (block?.type === 'quarter' ? block.habits ?? data.habits : data.habits)
+          const values = new Map(dayHabits.map((habit) => [`${prefix}${habit.id}`, day.habits[habit.id] === true]))
+          return [
+            day.date,
+            day.status,
+            String(dayProgress(day, dayHabits)),
+            ...[...habitColumns.keys()].map((key) => values.has(key) ? String(values.get(key)) : ''),
+            day.note,
+          ]
+        }),
     ]
     const csv = rows.map((row) => row.map(csvCell).join(',')).join('\r\n')
     downloadFile(`100-day-year-days-${today()}.csv`, `\uFEFF${csv}`, 'text/csv;charset=utf-8')
@@ -751,7 +782,7 @@ function App() {
             year={yearForView}
             block={activeBlock}
             record={currentRecord}
-            habits={data.habits}
+            habits={currentRecord.habitDefinitions ?? activeHabits}
             progress={currentProgress}
             streak={stats?.currentStreak ?? 0}
             dayNumber={quarterDay}
@@ -784,15 +815,6 @@ function App() {
             block={selectedQuarter}
             stats={stats}
             todayDate={today()}
-            prediction={activeYear.prediction[selectedQuarter.id] ?? 80}
-            onPrediction={(prediction) => updateYear(activeYear.id, (year) => ({
-              ...year,
-              prediction: { ...year.prediction, [selectedQuarter.id]: Math.max(0, Math.min(100, prediction)) },
-              predictionUpdatedAt: {
-                ...year.predictionUpdatedAt,
-                [selectedQuarter.id]: new Date().toISOString(),
-              },
-            }))}
             onQuarter={(id) => setSelectedQuarterId(id)}
             onClose={() => {
               const saved = activeYear.quarterClosures[selectedQuarter.id]
@@ -851,10 +873,6 @@ function App() {
             serverAvailable={serverAvailable}
             syncStatus={syncStatus}
             reminderMessage={reminderMessage}
-            onHabit={updateHabit}
-            onAddHabit={addHabit}
-            editingHabitId={editingHabitId}
-            onEditHabit={setEditingHabitId}
             onBlock={updateBlock}
             onExportJson={exportJson}
             onExportCsv={exportCsv}
@@ -868,7 +886,7 @@ function App() {
       {closeQuarterOpen && selectedQuarter && stats && (
         <Modal title={`Close ${selectedQuarter.name}`} onClose={() => setCloseQuarterOpen(false)}>
           <p className="modal-intro">A small pause to notice the season you just lived. These final numbers will be saved to your Year Record.</p>
-          <div className="close-summary"><strong>{stats.completionPercent}%</strong><span>{stats.completedDays} complete days · prediction {activeYear?.prediction[selectedQuarter.id] ?? 80}%</span></div>
+          <div className="close-summary"><strong>{stats.completionPercent}%</strong><span>{stats.completedDays} complete days · {stats.elapsed} days tracked</span></div>
           <form onSubmit={closeQuarter}>
             <label>Your verdict<textarea required value={quarterVerdict.verdict} onChange={(event) => setQuarterVerdict({ ...quarterVerdict, verdict: event.target.value })} placeholder="How did this quarter feel?" /></label>
             <label>Biggest surprise<textarea value={quarterVerdict.biggestSurprise} onChange={(event) => setQuarterVerdict({ ...quarterVerdict, biggestSurprise: event.target.value })} placeholder="What did you not expect?" /></label>
@@ -903,15 +921,6 @@ function App() {
     </div>
   )
 
-  function updateHabit(id: string, patch: Partial<Habit>) {
-    const updatedAt = new Date().toISOString()
-    setData((current) => ({
-      ...current,
-      habits: current.habits.map((habit) =>
-        habit.id === id ? { ...habit, ...patch, updatedAt } : habit,
-      ),
-    }))
-  }
 }
 
 function TodayScreen(props: {
@@ -1066,7 +1075,7 @@ function CalendarScreen(props: {
   const monthName = firstDay.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
   const recordByDate = new Map(props.days.map((day) => [day.date, day]))
   const selectedRecord = recordByDate.get(props.selected) ?? emptyDay(props.selected)
-  const selectedProgress = dayProgress(selectedRecord, props.habits)
+  const selectedProgress = dayProgress(selectedRecord, habitsForDate(props.selected, props.years, props.habits))
   const monthLength = new Date(props.year, props.month + 1, 0).getDate()
   const cells = Math.ceil(((firstDay.getDay() + 6) % 7 + monthLength) / 7) * 7
 
@@ -1098,7 +1107,9 @@ function CalendarScreen(props: {
                 ),
               )
               const elapsedTrackedDay = isTrackedDay && date <= props.todayDate
-              const progress = record ? dayProgress(record, props.habits) : 0
+              const progress = record
+                ? dayProgress(record, habitsForDate(date, props.years, props.habits))
+                : 0
               const rest = record?.status !== undefined && record.status !== 'normal'
               const classes = [
                 'calendar-day',
@@ -1146,8 +1157,6 @@ function QuarterScreen(props: {
   block: ScheduleBlock
   stats: ReturnType<typeof getStats>
   todayDate: string
-  prediction: number
-  onPrediction: (value: number) => void
   onQuarter: (id: string) => void
   onClose: () => void
 }) {
@@ -1162,7 +1171,7 @@ function QuarterScreen(props: {
 
   return (
     <>
-      <SectionTitle eyebrow={`${fullYearLabel(year)} · THE BIG PICTURE`} title="Quarterly notes">
+      <SectionTitle eyebrow={`${fullYearLabel(year)} · YOUR HABIT SEASON`} title="Quarter focus">
         {closure && <span className="archived-tag"><Archive size={14} /> Permanently archived</span>}
       </SectionTitle>
       <div className="quarter-tabs">
@@ -1172,9 +1181,8 @@ function QuarterScreen(props: {
         <div className="quarter-hero-copy">
           <span className="eyebrow">{block.name.toUpperCase()} · {dayIndex > 0 ? `DAY ${dayIndex} OF ${block.length}` : 'COMING UP'}</span>
           <h2>{formatDate(block.startDate, { year: 'numeric' })} <span>—</span> {formatDate(endDate(block), { year: 'numeric' })}</h2>
-          <p>A hundred days to build a life that feels a little more like yours.</p>
+          <p>{block.goal?.trim() || 'Set this quarter’s focus and habits in Settings.'}</p>
         </div>
-        <div className="prediction-box"><label htmlFor="prediction">My prediction</label><div><input id="prediction" type="number" min="0" max="100" value={props.prediction} disabled={Boolean(closure)} onChange={(event) => props.onPrediction(Number(event.target.value))} /><span>%</span></div><small>of days complete</small></div>
       </section>
       <section className="stats-grid">
         <Stat label="Days complete" value={`${stats.completedDays} / ${stats.elapsed}`} icon={<CheckCircle2 size={17} />} />
@@ -1369,7 +1377,9 @@ function RecordScreen(props: {
           <article className="archive-card card" key={block.id}>
             <div className="archive-top"><div><span className="eyebrow">{formatDate(block.startDate, { year: 'numeric' })} — {formatDate(endDate(block), { year: 'numeric' })}</span><h3>{block.name}</h3></div><strong className={closure ? 'archive-percent' : 'archive-percent pending'}>{closure ? `${closure.completionPercent}%` : stats.elapsed ? `${stats.completionPercent}%` : 'Upcoming'}</strong></div>
             <ProgressBar value={closure?.completionPercent ?? stats.completionPercent} />
-            {closure ? <><div className="archive-versus"><span>Prediction <strong>{closure.prediction}%</strong></span><span>Actual <strong>{closure.completionPercent}%</strong></span><span>Verdict <strong>{closure.verdict}</strong></span></div><p className="archive-reflection">{closure.biggestSurprise}</p><div className="archive-weeks"><span>Best week: {closure.bestWeek}</span><span>Hardest week: {closure.worstWeek}</span><span>Most-missed: {closure.mostMissedHabit}</span></div></> : <p className="quiet-note">{today() >= endDate(block) ? 'Quarter stats are ready; close it from the Quarter page to save your reflection.' : 'Your final stats and reflection will be saved when this quarter closes.'}</p>}
+            {block.goal && <p className="archive-focus"><strong>Quarter focus</strong>{block.goal}</p>}
+            <p className="archive-habits">Habits: {(block.habits ?? props.habits).filter((habit) => habit.enabled).map((habit) => `${habit.emoji} ${habit.name}`).join(' · ')}</p>
+            {closure ? <><div className="archive-versus"><span>Verdict <strong>{closure.verdict}</strong></span></div><p className="archive-reflection">{closure.biggestSurprise}</p><div className="archive-weeks"><span>Best week: {closure.bestWeek}</span><span>Hardest week: {closure.worstWeek}</span><span>Most-missed: {closure.mostMissedHabit}</span></div></> : <p className="quiet-note">{today() >= endDate(block) ? 'Quarter stats are ready; close it from the Quarter page to save your reflection.' : 'Your final stats and reflection will be saved when this quarter closes.'}</p>}
           </article>
         ))}
       </section>
@@ -1384,10 +1394,6 @@ function SettingsScreen(props: {
   serverAvailable: boolean
   syncStatus: 'local' | 'synced' | 'syncing' | 'offline' | 'error'
   reminderMessage: string
-  onHabit: (id: string, patch: Partial<Habit>) => void
-  onAddHabit: () => void
-  editingHabitId: string
-  onEditHabit: (id: string) => void
   onBlock: (yearId: string, blockId: string, patch: Partial<ScheduleBlock>) => void
   onExportJson: () => void
   onExportCsv: () => void
@@ -1396,8 +1402,31 @@ function SettingsScreen(props: {
   onReminderOff: () => void
 }) {
   const [settingsYearId, setSettingsYearId] = useState(props.data.years[0]?.id ?? '')
+  const [settingsQuarterId, setSettingsQuarterId] = useState('q1')
   const year = props.data.years.find((item) => item.id === settingsYearId) ?? props.data.years[0]
+  const quarterBlocks = year?.blocks.filter((block) => block.type === 'quarter') ?? []
+  const quarter = quarterBlocks.find((block) => block.id === settingsQuarterId) ?? quarterBlocks[0]
+  const quarterHabits = quarter?.habits ?? props.data.habits
+  const quarterLocked = Boolean(year?.quarterClosures[quarter?.id ?? ''])
   const importRef = useRef<HTMLInputElement>(null)
+
+  const updateQuarterHabits = (update: (habits: Habit[]) => Habit[]) => {
+    if (!year || !quarter || quarterLocked) return
+    props.onBlock(year.id, quarter.id, { habits: update(quarterHabits) })
+  }
+
+  const updateQuarterHabit = (id: string, patch: Partial<Habit>) => {
+    updateQuarterHabits((habits) => habits.map((habit) =>
+      habit.id === id ? { ...habit, ...patch } : habit,
+    ))
+  }
+
+  const addQuarterHabit = () => {
+    updateQuarterHabits((habits) => [
+      ...habits,
+      { id: `custom-${makeId()}`, emoji: '🌿', name: 'New habit', enabled: true, counted: true, countOnRestDays: false },
+    ])
+  }
 
   return (
     <>
@@ -1407,21 +1436,38 @@ function SettingsScreen(props: {
           <div className="setup-callout"><span>{props.serverAvailable ? '🔒' : '🪴'}</span><p>{props.serverAvailable
             ? 'Connected to your server. The central tracker database is a SQLite file on that machine.'
             : 'The server is not reachable right now. Your changes are saved in this browser and will sync when the server is available again.'}</p></div>
-          <p className="quiet-note">This device keeps a local offline copy. Anyone who can reach the server can access its tracker data, so restrict network access to trusted devices.</p>
+          <p className="quiet-note">This device keeps a local offline copy, and each successful sync updates its separate server-side backup. Anyone who can reach the server can access its tracker data, so restrict network access to trusted devices.</p>
         </section>
 
-        <section className="card settings-section"><div className="card-heading"><div><span className="eyebrow">YOUR DAILY PRACTICE</span><h2>Habits</h2></div><button className="text-button" onClick={props.onAddHabit}><Plus size={15} /> Add a habit</button></div>
-          <div className="settings-habits">{props.data.habits.map((habit) => (
-            <div className="settings-habit" key={habit.id}>
-              {props.editingHabitId === habit.id ? <><input className="emoji-input" aria-label={`${habit.name} emoji`} value={habit.emoji} onChange={(event) => props.onHabit(habit.id, { emoji: event.target.value })} maxLength={4} /><input className="habit-edit-name" aria-label="Habit name" value={habit.name} onChange={(event) => props.onHabit(habit.id, { name: event.target.value })} onBlur={() => props.onEditHabit('')} onKeyDown={(event) => event.key === 'Enter' && props.onEditHabit('')} autoFocus /></> : <button className="habit-settings-name" onClick={() => props.onEditHabit(habit.id)}><span>{habit.emoji}</span><strong>{habit.name}</strong><small>edit</small></button>}
-              <label className="switch-label"><input type="checkbox" checked={habit.enabled} onChange={(event) => props.onHabit(habit.id, { enabled: event.target.checked })} /><span className="switch" /> Active</label>
-              <label className="count-toggle"><input type="checkbox" checked={habit.counted} disabled={!habit.enabled} onChange={(event) => props.onHabit(habit.id, { counted: event.target.checked })} /><span>Count in progress</span></label>
+        <section className="card settings-section">
+          <div className="card-heading"><div><span className="eyebrow">MAKE EACH QUARTER YOURS</span><h2>Quarter goals & habits</h2></div>
+            <label className="year-select"><span className="sr-only">Select year</span><select value={year?.id ?? ''} onChange={(event) => setSettingsYearId(event.target.value)}>{props.data.years.map((item) => <option key={item.id} value={item.id}>{fullYearLabel(item)}</option>)}</select><ChevronDown size={16} /></label>
+          </div>
+          {quarter && year && <>
+            <div className="quarter-tabs settings-quarter-tabs">
+              {quarterBlocks.map((item) => <button key={item.id} className={item.id === quarter.id ? 'quarter-tab active' : 'quarter-tab'} onClick={() => setSettingsQuarterId(item.id)}>{item.name}</button>)}
             </div>
-          ))}</div>
-          <p className="quiet-note">Only the four care habits count on period and travel days. Extra workout is a bonus and never changes progress.</p>
+            <label className="quarter-goal-input">What do you want to focus on this quarter?
+              <textarea value={quarter.goal ?? ''} maxLength={1000} disabled={quarterLocked} onChange={(event) => props.onBlock(year.id, quarter.id, { goal: event.target.value })} placeholder="Write the goal or intention you want to keep in view..." rows={3} />
+            </label>
+            <div className="card-heading quarter-habits-heading"><div><span className="eyebrow">{quarter.name.toUpperCase()}</span><h3>Daily habit checklist</h3></div>
+              <button className="text-button" disabled={quarterLocked} onClick={addQuarterHabit}><Plus size={15} /> Add a habit</button>
+            </div>
+            <div className="settings-habits">{quarterHabits.map((habit) => (
+              <div className="settings-habit quarter-habit" key={habit.id}>
+                <input className="emoji-input" aria-label={`${habit.name} emoji`} value={habit.emoji} disabled={quarterLocked} onChange={(event) => updateQuarterHabit(habit.id, { emoji: event.target.value })} maxLength={4} />
+                <input className="habit-edit-name" aria-label="Habit name" value={habit.name} disabled={quarterLocked} onChange={(event) => updateQuarterHabit(habit.id, { name: event.target.value })} />
+                <label className="count-toggle"><input type="checkbox" checked={habit.enabled} disabled={quarterLocked} onChange={(event) => updateQuarterHabit(habit.id, { enabled: event.target.checked })} /><span>Active</span></label>
+                <label className="count-toggle"><input type="checkbox" checked={habit.counted} disabled={!habit.enabled || quarterLocked} onChange={(event) => updateQuarterHabit(habit.id, { counted: event.target.checked })} /><span>Counts in progress</span></label>
+                <label className="count-toggle"><input type="checkbox" checked={habit.countOnRestDays ?? REST_HABITS.includes(habit.id)} disabled={!habit.enabled || !habit.counted || quarterLocked} onChange={(event) => updateQuarterHabit(habit.id, { countOnRestDays: event.target.checked })} /><span>Count on rest/travel days</span></label>
+                <button className="icon-button remove-habit" disabled={quarterLocked} onClick={() => updateQuarterHabits((habits) => habits.filter((item) => item.id !== habit.id))} aria-label={`Remove ${habit.name}`}><X size={15} /></button>
+              </div>
+            ))}</div>
+            <p className="quiet-note">{quarterLocked ? 'This quarter is archived, so its goals and habits are read-only.' : 'Each quarter has its own checklist. Changes apply to new check-ins; saved days keep the habits they were recorded with.'}</p>
+          </>}
         </section>
 
-        <section className="card settings-section"><div className="card-heading"><div><span className="eyebrow">A YEAR, YOUR WAY</span><h2>Schedule</h2></div><label className="year-select"><select value={year?.id ?? ''} onChange={(event) => setSettingsYearId(event.target.value)}>{props.data.years.map((item) => <option key={item.id} value={item.id}>{fullYearLabel(item)}</option>)}</select><ChevronDown size={16} /></label></div>
+        <section className="card settings-section"><div className="card-heading"><div><span className="eyebrow">A YEAR, YOUR WAY</span><h2>Schedule</h2></div></div>
           {year && <div className="schedule-list">{year.blocks.map((block) => <div className="schedule-row" key={block.id}>
             <div className="schedule-name"><span className={`block-chip ${block.type}`}>{block.type === 'quarter' ? '100D' : block.type === 'break' ? 'PAUSE' : 'FLEX'}</span><strong>{block.name}</strong></div>
             <label>Starts<input type="date" value={block.startDate} onChange={(event) => props.onBlock(year.id, block.id, { startDate: event.target.value, ...(block.type === 'flex' ? {} : {}) })} /></label>

@@ -19,6 +19,11 @@ database.exec(`
     id integer primary key check (id = 1),
     data text not null,
     updated_at text not null
+  );
+  create table if not exists device_backups (
+    device_id text primary key,
+    data text not null,
+    updated_at text not null
   )
 `)
 
@@ -28,12 +33,20 @@ const writeState = database.prepare(`
   values (1, ?, ?)
   on conflict(id) do update set data = excluded.data, updated_at = excluded.updated_at
 `)
-const saveTransaction = database.transaction((next) => {
+const writeDeviceBackup = database.prepare(`
+  insert into device_backups (device_id, data, updated_at)
+  values (?, ?, ?)
+  on conflict(device_id) do update
+  set data = excluded.data, updated_at = excluded.updated_at
+  where data != excluded.data
+`)
+const saveTransaction = database.transaction((next, deviceId) => {
   const row = readState.get()
   const current = row ? JSON.parse(row.data) : null
   const merged = mergeData(current, next)
   const serialized = JSON.stringify(merged)
   if (serialized !== row?.data) writeState.run(serialized, merged.updatedAt)
+  writeDeviceBackup.run(deviceId, serialized, merged.updatedAt)
   return { data: merged, changed: serialized !== row?.data }
 })
 
@@ -70,6 +83,10 @@ function isTrackerData(value) {
   )
 }
 
+function isDeviceId(value) {
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value)
+}
+
 function broadcastChange(updatedAt) {
   const message = `data: ${JSON.stringify({ updatedAt })}\n\n`
   for (const subscriber of subscribers) {
@@ -93,12 +110,16 @@ app.put('/api/data', jsonParser, (request, response) => {
     response.status(400).json({ error: 'Invalid tracker data.' })
     return
   }
+  if (!isDeviceId(request.body?.deviceId)) {
+    response.status(400).json({ error: 'Invalid device identifier.' })
+    return
+  }
 
   const incoming = {
     ...request.body.data,
     updatedAt: request.body.data.updatedAt ?? new Date().toISOString(),
   }
-  const saved = saveTransaction(incoming)
+  const saved = saveTransaction(incoming, request.body.deviceId)
   response.set('Cache-Control', 'no-store').json({ data: saved.data })
   if (saved.changed) broadcastChange(saved.data.updatedAt)
 })

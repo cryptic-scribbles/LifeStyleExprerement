@@ -17,7 +17,7 @@ The app and its SQLite database run on your Ubuntu machine. Docker publishes the
 
 2. Open `http://<server-address>:8080` from a device that can reach the server. Provide HTTPS separately if you want browser installation and service-worker offline support over a remote connection.
 
-The central database lives in the Docker volume `100-day-year-tracker_tracker_data`. Each browser also keeps a local offline copy so it can work without a connection; edits sync to the Ubuntu server when it is reachable. Back up the database volume and use **Settings → Export JSON** for an additional portable backup.
+The central database lives in the Docker volume `100-day-year-tracker_tracker_data`. Each browser keeps its own local offline copy. When the server is reachable, edits sync automatically; each successful sync also updates a separate latest-data snapshot for that browser/device in the server database. If the server is offline while the app is open, it retries periodically and syncs when the server responds; if the app is closed, it syncs the next time it is opened. Back up the database volume and use **Settings → Export JSON** for an additional portable backup.
 
 Anyone who can reach port `8080` can read and modify tracker data; the API does not provide app-level login. Restrict access to trusted devices using your network firewall or an HTTPS reverse proxy. The SQLite database is not end-to-end encrypted, and anyone with root access or access to the Docker volume can read it.
 

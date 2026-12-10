@@ -7,6 +7,7 @@ export interface Habit {
   name: string
   enabled: boolean
   counted: boolean
+  countOnRestDays?: boolean
   updatedAt?: string
 }
 
@@ -28,6 +29,8 @@ export interface ScheduleBlock {
   type: BlockType
   startDate: string
   length: number
+  goal?: string
+  habits?: Habit[]
   plans?: string
   updatedAt?: string
 }
@@ -36,7 +39,6 @@ export interface QuarterClosure {
   id: string
   completedDays: number
   completionPercent: number
-  prediction: number
   restDays: number
   travelDays: number
   averageProgress: number
@@ -67,11 +69,9 @@ export interface ScheduleYear {
   number: number
   startDate: string
   blocks: ScheduleBlock[]
-  prediction: Record<string, number>
   quarterClosures: Record<string, QuarterClosure>
   yearClosure?: YearClosure
   updatedAt?: string
-  predictionUpdatedAt?: Record<string, string>
 }
 
 export interface WeeklyCheckIn {

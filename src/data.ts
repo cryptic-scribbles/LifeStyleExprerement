@@ -11,12 +11,12 @@ export const STORAGE_KEY = '100-day-year-tracker-v1'
 export const REST_HABITS = ['water', 'sleep', 'diet', 'me-time']
 
 export const DEFAULT_HABITS: Habit[] = [
-  { id: 'water', emoji: '💧', name: 'Water', enabled: true, counted: true },
+  { id: 'water', emoji: '💧', name: 'Water', enabled: true, counted: true, countOnRestDays: true },
   { id: 'indoor', emoji: '💪', name: 'Indoor workout', enabled: true, counted: true },
   { id: 'outdoor', emoji: '☀️', name: 'Outdoor workout', enabled: true, counted: true },
-  { id: 'sleep', emoji: '😴', name: 'Sleep', enabled: true, counted: true },
-  { id: 'diet', emoji: '🍎', name: 'Diet followed', enabled: true, counted: true },
-  { id: 'me-time', emoji: '📸', name: 'Me time', enabled: true, counted: true },
+  { id: 'sleep', emoji: '😴', name: 'Sleep', enabled: true, counted: true, countOnRestDays: true },
+  { id: 'diet', emoji: '🍎', name: 'Diet followed', enabled: true, counted: true, countOnRestDays: true },
+  { id: 'me-time', emoji: '📸', name: 'Me time', enabled: true, counted: true, countOnRestDays: true },
   { id: 'extra', emoji: '🏋️', name: 'Extra workout', enabled: true, counted: false },
 ]
 
@@ -45,16 +45,17 @@ export const formatDate = (value: string, options: Intl.DateTimeFormatOptions = 
     ...options,
   })
 
-export const makeYear = (number: number): ScheduleYear => {
+export const makeYear = (number: number, defaultHabits: Habit[] = DEFAULT_HABITS): ScheduleYear => {
   const startYear = 2026 + number - 1
   const startDate = `${startYear}-12-20`
   const nextStart = `${startYear + 1}-12-20`
+  const quarterHabits = () => defaultHabits.map((habit) => ({ ...habit }))
   const blocks: ScheduleBlock[] = [
-    { id: 'q1', name: 'Quarter 1', type: 'quarter', startDate, length: 100 },
+    { id: 'q1', name: 'Quarter 1', type: 'quarter', startDate, length: 100, goal: '', habits: quarterHabits() },
     { id: 'break-1', name: 'Break + FAFO', type: 'break', startDate: addDays(startDate, 100), length: 10 },
-    { id: 'q2', name: 'Quarter 2', type: 'quarter', startDate: addDays(startDate, 110), length: 100 },
+    { id: 'q2', name: 'Quarter 2', type: 'quarter', startDate: addDays(startDate, 110), length: 100, goal: '', habits: quarterHabits() },
     { id: 'break-2', name: 'Break + FAFO', type: 'break', startDate: addDays(startDate, 210), length: 10 },
-    { id: 'q3', name: 'Quarter 3', type: 'quarter', startDate: addDays(startDate, 220), length: 100 },
+    { id: 'q3', name: 'Quarter 3', type: 'quarter', startDate: addDays(startDate, 220), length: 100, goal: '', habits: quarterHabits() },
     {
       id: 'flex',
       name: 'Flex block',
@@ -70,7 +71,6 @@ export const makeYear = (number: number): ScheduleYear => {
     number,
     startDate,
     blocks,
-    prediction: { q1: 80, q2: 80, q3: 80 },
     quarterClosures: {},
   }
 }
@@ -116,10 +116,6 @@ export const mergeData = (local: TrackerData, remote: TrackerData): TrackerData 
     }
     return [...values.values()]
   }
-  const mergeKeyedRecord = <T,>(first: Record<string, T>, second: Record<string, T>) => ({
-    ...first,
-    ...second,
-  })
   const rootsAreEqualOrNewer = (remote.updatedAt ?? '') >= (local.updatedAt ?? '')
   const newer = rootsAreEqualOrNewer ? remote : local
   const older = rootsAreEqualOrNewer ? local : remote
@@ -134,8 +130,7 @@ export const mergeData = (local: TrackerData, remote: TrackerData): TrackerData 
     return {
       ...selected,
       blocks: mergeList(olderYear.blocks, selected.blocks, (block) => block.id),
-      prediction: mergeKeyedRecord(olderYear.prediction, selected.prediction),
-      quarterClosures: mergeKeyedRecord(olderYear.quarterClosures, selected.quarterClosures),
+      quarterClosures: { ...olderYear.quarterClosures, ...selected.quarterClosures },
       yearClosure: remoteYear.yearClosure ?? localYear.yearClosure,
     }
   })
@@ -163,12 +158,13 @@ export const countedHabits = (habits: Habit[], status: DayStatus) =>
     (habit) =>
       habit.enabled &&
       habit.counted &&
-      (status === 'normal' || REST_HABITS.includes(habit.id)),
+      (status === 'normal' || habit.countOnRestDays === true || (habit.countOnRestDays === undefined && REST_HABITS.includes(habit.id))),
   )
 
 export const visibleHabits = (habits: Habit[], status: DayStatus) =>
   habits.filter((habit) =>
-    habit.enabled && (status === 'normal' || REST_HABITS.includes(habit.id)),
+    habit.enabled &&
+    (status === 'normal' || habit.countOnRestDays === true || (habit.countOnRestDays === undefined && REST_HABITS.includes(habit.id))),
   )
 
 export const dayProgress = (record: DayRecord, habits: Habit[]) => {

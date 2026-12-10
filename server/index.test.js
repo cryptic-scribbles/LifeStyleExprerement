@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import Database from 'better-sqlite3'
 
 const serverPath = fileURLToPath(new URL('./index.js', import.meta.url))
 
@@ -104,14 +105,33 @@ test('serves the API, rejects cross-origin requests, persists data, and notifies
   const save = await fetch(`${baseUrl}/api/data`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ data: savedData }),
+    body: JSON.stringify({ data: savedData, deviceId: 'device-laptop' }),
   })
   assert.equal(save.status, 200)
   assert.match(new TextDecoder().decode((await readWithin(reader)).value), /"updatedAt"/)
+
+  const phoneData = {
+    ...savedData,
+    updatedAt: new Date(Date.now() + 1_000).toISOString(),
+    remindedWeekId: 'phone-week',
+  }
+  const phoneSave = await fetch(`${baseUrl}/api/data`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ data: phoneData, deviceId: 'device-phone' }),
+  })
+  assert.equal(phoneSave.status, 200)
   await reader.cancel()
 
   await stopServer(instance.child)
+  const database = new Database(databasePath)
+  const backups = database.prepare('select device_id, data from device_backups order by device_id').all()
+  database.close()
+  assert.equal(backups.length, 2)
+  assert.deepEqual(JSON.parse(backups[0].data), savedData)
+  assert.deepEqual(JSON.parse(backups[1].data), phoneData)
+
   instance = await startServer(port, databasePath)
   const restored = await fetch(`${instance.baseUrl}/api/data`)
-  assert.deepEqual((await restored.json()).data, savedData)
+  assert.deepEqual((await restored.json()).data, phoneData)
 })

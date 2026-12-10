@@ -232,11 +232,6 @@ textarea::placeholder, input::placeholder { color: #829284; }
 .quarter-hero h2 { margin: 8px 0; font-size: 25px; }
 .quarter-hero h2 span { color: var(--sage); font-weight: 400; }
 .quarter-hero p { margin: 0; color: var(--sage); font-size: 12px; }
-.prediction-box { min-width: 134px; padding: 12px; border: 1px solid var(--border); border-radius: 14px; background: rgba(20, 35, 28, .46); }
-.prediction-box label, .prediction-box small { display: block; color: var(--sage); font-size: 10px; }
-.prediction-box div { display: flex; align-items: center; margin: 5px 0 2px; }
-.prediction-box input { width: 60px; padding: 2px 0; border: 0; outline: 0; background: transparent; color: var(--cream); font-family: var(--serif); font-size: 26px; }
-.prediction-box div span { color: var(--cream); font-family: var(--serif); font-size: 21px; }
 .stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
 .stat-card { position: relative; display: grid; min-height: 99px; align-content: center; justify-items: start; gap: 5px; padding: 15px; border: 1px solid var(--border); border-radius: 15px; background: rgba(30, 51, 40, .72); }
 .stat-icon { position: absolute; top: 13px; right: 13px; color: #a67dae; }
@@ -351,6 +346,8 @@ textarea::placeholder, input::placeholder { color: #829284; }
 .archive-percent.pending { color: var(--sage); font-family: var(--sans); font-size: 10px; }
 .archive-versus, .archive-weeks { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 12px; color: var(--sage); font-size: 10px; }
 .archive-versus strong { margin-left: 4px; color: var(--cream); }
+.archive-focus, .archive-habits { color: var(--sage); font-size: 10px; line-height: 1.6; }
+.archive-focus strong { display: block; margin-bottom: 3px; color: var(--cream); }
 .archive-reflection { margin: 11px 0 0; color: #d3c7ba; font-family: var(--serif); font-size: 13px; line-height: 1.5; }
 .year-closure { margin-top: 17px; padding: 21px; }
 .year-closure h2 { margin: 7px 0 10px; }
@@ -378,6 +375,13 @@ textarea::placeholder, input::placeholder { color: #829284; }
 .form-message { color: var(--rose); font-size: 11px; line-height: 1.45; }
 .settings-habits { display: grid; gap: 7px; }
 .settings-habit { display: grid; grid-template-columns: minmax(140px, 1fr) auto auto; align-items: center; gap: 15px; padding: 9px 11px; border: 1px solid rgba(44, 74, 58, .75); border-radius: 12px; background: rgba(20, 35, 28, .32); }
+.settings-quarter-tabs { margin-bottom: 12px; }
+.quarter-goal-input { display: grid; gap: 7px; color: var(--sage); font-size: 10px; }
+.quarter-goal-input textarea { width: 100%; min-height: 76px; }
+.quarter-habits-heading { margin: 18px 0 10px; }
+.quarter-habits-heading h3 { margin: 5px 0 0; font-size: 15px; }
+.settings-habit.quarter-habit { grid-template-columns: 43px minmax(110px, 1fr) auto auto auto 34px; gap: 9px; }
+.remove-habit { width: 32px; height: 32px; color: var(--sage); }
 .habit-settings-name { display: flex; min-width: 0; align-items: center; gap: 8px; padding: 3px 0; border: 0; background: transparent; text-align: left; }
 .habit-settings-name > span { font-size: 17px; }
 .habit-settings-name strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
@@ -495,9 +499,6 @@ textarea::placeholder, input::placeholder { color: #829284; }
   .selected-day-card { padding: 17px; }
   .quarter-hero { align-items: flex-start; flex-direction: column; padding: 19px; }
   .quarter-hero h2 { font-size: 22px; }
-  .prediction-box { display: grid; width: 100%; grid-template-columns: 1fr auto; align-items: center; }
-  .prediction-box div { grid-column: 2; grid-row: 1 / span 2; }
-  .prediction-box small { grid-column: 1; }
   .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .year-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-card { min-height: 84px; padding: 12px; }
@@ -530,6 +531,9 @@ textarea::placeholder, input::placeholder { color: #829284; }
   .archive-versus, .archive-weeks { gap: 7px 12px; }
   .settings-section { padding: 16px; }
   .settings-habit { grid-template-columns: minmax(100px, 1fr) auto; gap: 7px; }
+  .settings-habit.quarter-habit { grid-template-columns: 36px minmax(0, 1fr) 32px; gap: 7px; }
+  .settings-habit.quarter-habit .count-toggle { grid-column: 1 / -1; justify-self: start; }
+  .settings-habit.quarter-habit .remove-habit { grid-column: 3; grid-row: 1; }
   .count-toggle { grid-column: 1 / -1; justify-self: end; }
   .schedule-row { grid-template-columns: minmax(100px, 1fr) minmax(110px, 1fr); gap: 9px; padding: 12px 0; }
   .schedule-name { grid-column: 1 / -1; }

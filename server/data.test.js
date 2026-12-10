@@ -65,14 +65,19 @@ test('a later edit to the same day wins over a stale device copy', () => {
   assert.equal(mergeData(laptop, phone).days[0].note, 'Newest note')
 })
 
-test('merges changed schedule blocks and quarter predictions', () => {
+test('merges changed schedule blocks with quarter-specific goals and habits', () => {
   const laptop = data({
     years: [{
       id: 'year-1',
       updatedAt: '2026-12-20T12:00:00.000Z',
-      blocks: [{ id: 'q1', startDate: '2026-12-20', length: 100, updatedAt: '2026-12-20T12:00:00.000Z' }],
-      prediction: { q1: 80 },
-      predictionUpdatedAt: { q1: '2026-12-20T12:00:00.000Z' },
+      blocks: [{
+        id: 'q1',
+        startDate: '2026-12-20',
+        length: 100,
+        goal: 'Build a steady morning routine',
+        habits: [{ id: 'walk', name: 'Walk', enabled: true, counted: true }],
+        updatedAt: '2026-12-20T12:00:00.000Z',
+      }],
       quarterClosures: {},
     }],
   })
@@ -81,14 +86,20 @@ test('merges changed schedule blocks and quarter predictions', () => {
     years: [{
       id: 'year-1',
       updatedAt: '2026-12-20T11:00:00.000Z',
-      blocks: [{ id: 'q1', startDate: '2026-12-21', length: 100, updatedAt: '2026-12-20T11:00:00.000Z' }],
-      prediction: { q1: 60 },
-      predictionUpdatedAt: { q1: '2026-12-20T11:00:00.000Z' },
+      blocks: [{
+        id: 'q1',
+        startDate: '2026-12-21',
+        length: 100,
+        goal: 'Stale goal',
+        habits: [{ id: 'run', name: 'Run', enabled: true, counted: true }],
+        updatedAt: '2026-12-20T11:00:00.000Z',
+      }],
       quarterClosures: {},
     }],
   })
 
   const [year] = mergeData(laptop, phone).years
   assert.equal(year.blocks[0].startDate, '2026-12-20')
-  assert.equal(year.prediction.q1, 80)
+  assert.equal(year.blocks[0].goal, 'Build a steady morning routine')
+  assert.equal(year.blocks[0].habits[0].id, 'walk')
 })
